@@ -1,3 +1,4 @@
+const {accounts,validStreet} = require("./accounts");
 require("dotenv").config();
 
 const express = require("express");
@@ -16,7 +17,7 @@ function createServer({ upiProvider = null, identify = () => null, now = Date.no
   const production = process.env.NODE_ENV === "production";
   const storefronts = ["https://shopeazzy.com", "https://www.shopeazzy.com"];
   if (!production) storefronts.push(/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/);
-  app.use(cors({ origin: storefronts, methods: ["GET", "POST"] }));
+  app.use(cors({ origin: storefronts, methods: ["GET", "POST", "PUT", "DELETE"] }));
   const frontend = production ? storefronts[0] : "http://localhost:5500";
 
   const { DatabaseSync } = require("node:sqlite");
@@ -129,10 +130,46 @@ function createServer({ upiProvider = null, identify = () => null, now = Date.no
   app.use(express.json({ limit: "16kb" }));
   app.get("/api/checkout", (req, res) => res.json({ mode, upi: Boolean(upi), upiOrigin: upi ? upiProvider.checkoutOrigin : null }));
 
+  // A partially malformed list is a configuration error, never a wildcard.
+  function coverage(value) {
+    const valid = /^[1-9]\d{5}$/;
+    const pincode = typeof value === "string" ? value.trim() : "";
+    if (!valid.test(pincode)) return { error: "invalid_pin" };
+    const pins = (process.env.DELIVERY_PINCODES || "").split(",").map(pin => pin.trim());
+    if (!pins.every(pin => valid.test(pin))) return { error: "coverage_unconfigured" };
+    return { pincode, serviceable: pins.includes(pincode) };
+  }
+
+  const {resolveAddress,authenticate} = accounts(app, db, identify, coverage);
+  const owned = require("./history")(app,db,authenticate);
+
+  function checkArea(req, res, next) {
+    res.set("Cache-Control", "no-store");
+    const result = coverage(req.body?.customer?.pincode);
+    if (result.error) return res.status(result.error === "invalid_pin" ? 400 : 503).json(result);
+    if (!result.serviceable) return res.status(400).json({error:"unsupported_pin"});
+    next();
+  }
+
+  app.post("/api/serviceability", (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const result = coverage(req.body?.pincode);
+    if (result.error) return res.status(result.error === "invalid_pin" ? 400 : 503).json(result);
+    res.json(result);
+  });
+
+  app.post("/api/delivery-slots", (req,res) => {
+    res.set("Cache-Control","no-store");
+    const result = coverage(req.body?.pincode);
+    if (result.error) return res.status(result.error === "invalid_pin" ? 400 : 503).json(result);
+    if (!result.serviceable) return res.status(400).json({error:"unsupported_pin"});
+    res.json({pincode:result.pincode,slots:stock.slots.available(result.pincode)});
+  });
+
   function quote(body) {
-    const { items, customer, slot = "express" } = body || {};
+    const { items, customer, slotId } = body || {};
     if (!Array.isArray(items) || !items.length || items.length > 100 ||
-        !["express", "scheduled"].includes(slot)) return;
+        typeof slotId !== "string" || !slotId || "scheduledFor" in body || "slot" in body) return;
     const contact = {};
     for (const field of ["name", "phone", "address", "pincode"]) {
       const value = customer?.[field];
@@ -140,13 +177,7 @@ function createServer({ upiProvider = null, identify = () => null, now = Date.no
       contact[field] = value.trim();
     }
     contact.phone = contact.phone.replace(/\s/g, "");
-    if (!/^[6-9]\d{9}$/.test(contact.phone) || !/^[1-9]\d{5}$/.test(contact.pincode)) return;
-    const allowed = process.env.DELIVERY_PINCODES && process.env.DELIVERY_PINCODES.split(",").map(x => x.trim());
-    if (allowed && !allowed.includes(contact.pincode)) return;
-    const now = Date.now();
-    const scheduled = Date.parse(body.scheduledFor);
-    if (slot === "scheduled" && !(scheduled >= now + 30*60000 && scheduled <= now + 86400000)) return;
-    const eta = new Date(slot === "scheduled" ? scheduled : now + 600000).toISOString();
+    if (!/^[6-9]\d{9}$/.test(contact.phone) || !validStreet(contact.address)) return;
     const products = loadProducts();
     const lines = [];
     let total = 0, savings = 0;
@@ -158,31 +189,42 @@ function createServer({ upiProvider = null, identify = () => null, now = Date.no
       lines.push({ ...product, qty: line.qty });
     }
     const deliveryFee = total >= FREE_DELIVERY_ABOVE ? 0 : DELIVERY_FEE;
-    return { customer: contact, slot, eta, lines, savings, itemTotal: total, deliveryFee, grandTotal: total + deliveryFee,
-      createdAt: new Date().toISOString() };
+    return { customer: contact, slotId, lines, savings, itemTotal: total, deliveryFee, grandTotal: total + deliveryFee,
+      createdAt: new Date(now()).toISOString() };
   }
 
-  app.post("/api/quote", (req, res) => {
+  app.post("/api/quote", resolveAddress, checkArea, (req, res) => {
     const details = quote(req.body);
     if (!details) return res.sendStatus(400);
-    const { itemTotal, deliveryFee, savings, grandTotal, eta } = details;
-    res.json({ itemTotal, deliveryFee, savings, grandTotal, eta });
+    const { itemTotal, deliveryFee, savings, grandTotal } = details;
+    const window = stock.slots.select(details.customer.pincode, details.slotId);
+    res.json({itemTotal,deliveryFee,savings,grandTotal,window});
   });
 
-  app.post(["/api/orders", "/api/create-checkout-session"], async (req, res, next) => {
-    if (mode === "disabled") return res.sendStatus(503);
+  app.post(["/api/orders", "/api/create-checkout-session"],
+    (req, res, next) => mode === "disabled" ? res.sendStatus(503) : next(),
+    (req,res,next) => {
+      if (["owner","ownerId","userId","customerId","orderId","orderNumber"].some(key =>
+          Object.hasOwn(req.body || {},key) || Object.hasOwn(req.body?.customer || {},key)))
+        return res.status(400).json({error:"invalid_order_fields"});
+      next();
+    },
+    resolveAddress, checkArea, async (req, res, next) => {
     const method = req.body?.paymentMethod;
     const cod = req.path === "/api/orders";
     if (cod ? method !== "cod" : !["upi", "card"].includes(method)) return res.sendStatus(400);
     if (method === "upi" && mode !== "simulate" && !upi) return res.sendStatus(503);
     if (method === "card" && mode !== "simulate" && !stripe) return res.sendStatus(503);
-    const details = quote(req.body);
-    if (!details) return res.sendStatus(400);
-    if (req.body.expectedTotal !== details.grandTotal) return res.sendStatus(409);
     const id = randomUUID();
-    const amount = details.grandTotal * 100;
+    let created = false;
     try {
-      stock.create(id, method, amount, details, cod ? "test_cod" : mode === "simulate" ? "simulating" : "pending");
+      const token = stock.slots.attempt(req,res.locals.owner);
+      const {previous,amount} = stock.create({
+        id, method, token, expectedTotal:req.body.expectedTotal, owner:res.locals.owner,
+        status:cod ? "test_cod" : mode === "simulate" ? "simulating" : "pending"
+      }, () => quote(req.body));
+      if (previous) return res.json(previous);
+      created = true;
       if (cod) return res.status(201).json({ orderNumber: id, test: true });
       if (mode === "simulate") return res.json({ id, simulated: true });
       const session = method === "upi" ? await upi(id, amount, success, cancel) : await stripe.checkout.sessions.create({
@@ -193,30 +235,19 @@ function createServer({ upiProvider = null, identify = () => null, now = Date.no
       }, { idempotencyKey: id });
       if ((method === "card" && session.livemode !== false) || !session.url) throw new Error("Invalid test session");
       stock.recover();
-      if (!db.prepare("UPDATE test_orders SET session=? WHERE id=? AND status='pending'").run(session.id,id).changes)
+      if (!stock.linkSession(id,session))
         return res.sendStatus(409);
       res.json({ id, url: session.url });
     } catch (error) {
-      stock.settle("failed", id);
+      if (created) stock.settle("failed", id);
       next(error);
     }
   });
 
-  // Random capability ID. Never return customer details or allow enumeration.
-  app.get("/api/checkout/:id", (req, res) => {
-    const row = lookup.get(req.params.id);
-    if (!row) return res.sendStatus(404);
-    const flow = stock.get.get(row.id);
-    const {slot, eta, grandTotal} = JSON.parse(row.details);
-    res.set("Cache-Control", "no-store").json({
-      status: row.status, test: true, slot, eta, grandTotal, delivery: flow?.dispatch || "legacy", refund: flow?.refund || "none"
-    });
-  });
-
   // Record test support requests only. Never dispatch a refund.
-  app.post("/api/checkout/:id/requests", (req, res) => {
+  app.post("/api/checkout/:id/requests", authenticate, owned, (req, res) => {
     if (mode === "disabled") return res.sendStatus(503);
-    const row = lookup.get(req.params.id);
+    const row = res.locals.order;
     const {kind, message} = req.body || {};
     if (!row) return res.sendStatus(404);
     if (!["support", "return", "refund"].includes(kind) || typeof message !== "string" ||
@@ -230,7 +261,7 @@ function createServer({ upiProvider = null, identify = () => null, now = Date.no
   });
 
   if (mode === "simulate") {
-    app.post("/api/simulate/:id", (req, res) => {
+    app.post("/api/simulate/:id", authenticate, owned, (req, res) => {
       if (!["paid", "failed"].includes(req.body?.status)) return res.sendStatus(400);
       stock.settle("simulated_" + req.body.status, req.params.id);
       res.sendStatus(204);
@@ -253,6 +284,8 @@ function createServer({ upiProvider = null, identify = () => null, now = Date.no
   });
 
   app.use((error, req, res, next) => {
+    if (["slot_unavailable","slots_unconfigured","invalid_attempt","attempt_conflict","checkout_pending","attempt_closed"].includes(error.code))
+      return res.status(error.status).json({error:error.code});
     res.sendStatus([400,409].includes(error.status) ? error.status : 500);
   });
   if (require.main === module) {

@@ -22,6 +22,11 @@ function inventory(db, catalog, now, ttl) {
       sku INTEGER PRIMARY KEY, on_hand INTEGER NOT NULL CHECK(on_hand >= 0),
       held INTEGER NOT NULL DEFAULT 0 CHECK(held BETWEEN 0 AND on_hand)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS customer_orders (
+      order_id TEXT PRIMARY KEY REFERENCES test_orders(id),
+      owner TEXT NOT NULL REFERENCES customers(id), settled_at INTEGER
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS customer_history ON customer_orders(owner);
     CREATE TABLE IF NOT EXISTS fulfillment (
       id TEXT PRIMARY KEY REFERENCES test_orders(id), state TEXT NOT NULL,
       expires INTEGER, dispatch TEXT NOT NULL DEFAULT 'blocked',
@@ -31,6 +36,7 @@ function inventory(db, catalog, now, ttl) {
     CREATE TABLE IF NOT EXISTS decisions (
       order_id TEXT, actor TEXT, action TEXT, time INTEGER
     ) STRICT;`);
+    require("./slots").migrate(db);
     const seed = db.prepare("INSERT INTO inventory(sku,on_hand) VALUES(?,?) ON CONFLICT(sku) DO NOTHING");
     for (const product of catalog) seed.run(product.id, product.stock);
     // Pre-inventory orders have no safe basis for reconstructing past stock.
@@ -38,6 +44,7 @@ function inventory(db, catalog, now, ttl) {
       AND NOT EXISTS (SELECT 1 FROM fulfillment WHERE fulfillment.id=test_orders.id)`);
   });
 
+  const slots = require("./slots").slots(db,now);
   const get = db.prepare("SELECT * FROM fulfillment WHERE id=?");
   const order = db.prepare("SELECT * FROM test_orders WHERE id=?");
   const reserve = db.prepare("UPDATE inventory SET held=held+? WHERE sku=? AND on_hand-held>=?");
@@ -55,6 +62,10 @@ function inventory(db, catalog, now, ttl) {
     db.prepare("UPDATE fulfillment SET state=?,dispatch=? WHERE id=?")
       .run(sell ? "deducted" : "released", sell ? "ready" : "blocked", id);
     db.prepare("UPDATE test_orders SET status=? WHERE id=?").run(status,id);
+    db.prepare("UPDATE delivery_bookings SET redirect=NULL WHERE order_id=?").run(id);
+    if (status !== "test_cod") {
+      db.prepare("UPDATE customer_orders SET settled_at=? WHERE order_id=?").run(now(),id);
+    }
     return true;
   }
 
@@ -67,15 +78,31 @@ function inventory(db, catalog, now, ttl) {
   }
   recover();
 
-  function create(id, method, amount, details, status) {
-    transaction(db, () => {
+  function create({id,method,status,owner,token,expectedTotal}, buildQuote) {
+    return transaction(db, () => {
+      for (const row of due.all(now())) finish(row.id,"expired");
+      const previous = slots.replay(token);
+      if (previous) return {previous};
+      const details = buildQuote();
+      if (!details) throw Object.assign(new Error("Invalid basket"),{status:400});
+      if (expectedTotal !== details.grandTotal) conflict();
+      const amount = details.grandTotal * 100;
+      details.window = slots.select(details.customer.pincode,details.slotId);
+      const expiry = Math.min(now()+ttl,Date.parse(details.window.cutoff));
       for (const line of details.lines) {
         if (!reserve.run(line.qty,line.id,line.qty).changes) conflict();
       }
       db.prepare("INSERT INTO test_orders(id,method,amount,details,status) VALUES(?,?,?,?,?)")
         .run(id,method,amount,JSON.stringify(details),status);
-      db.prepare("INSERT INTO fulfillment(id,state,expires) VALUES(?,'held',?)").run(id,now()+ttl);
-      if (method === "cod") finish(id,"test_cod");
+      slots.reserve(id,details.window,token);
+      if (owner) db.prepare("INSERT INTO customer_orders(order_id,owner) VALUES(?,?)").run(id,owner);
+      db.prepare("INSERT INTO fulfillment(id,state,expires) VALUES(?,'held',?)").run(id,expiry);
+      if (now() >= expiry) conflict();
+      if (method === "cod") {
+        finish(id,"test_cod");
+        if (order.get(id).status !== "test_cod") conflict();
+      }
+      return {amount};
     });
   }
 
@@ -113,6 +140,13 @@ function inventory(db, catalog, now, ttl) {
     const available = new Map(stock.all().map(row => [row.sku,row.available]));
     return catalog.map(p => ({...p, stock: available.get(p.id) ?? 0}));
   }
-  return { create, settle, recover, products, get, decide };
+  function linkSession(id,session) {
+    return transaction(db, () => {
+      if (!db.prepare("UPDATE test_orders SET session=? WHERE id=? AND status='pending'").run(session.id,id).changes) return false;
+      db.prepare("UPDATE delivery_bookings SET redirect=? WHERE order_id=?").run(session.url,id);
+      return true;
+    });
+  }
+  return { slots, linkSession, create, settle, recover, products, get, decide };
 }
 module.exports = inventory;
