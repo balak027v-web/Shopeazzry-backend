@@ -1,6 +1,6 @@
 # ShopEazzy full backend with checkout disabled
 
-Local preparation only. These instructions target the existing Shopeazzry-api Render web service in Singapore after review and approval. They require the local changes on top of backend e3eed5f. The pushed revision only has npm start, which runs node server.js. Frontend fcbb538 still has a blank HOSTED_API_ORIGIN.
+These instructions target the existing Shopeazzry-api Render web service in Singapore after review and approval. The storefront ships with a blank HOSTED_API_ORIGIN and Firebase disabled.
 
 ## Before changing the service
 
@@ -40,7 +40,7 @@ The locked entry uses the full application and persistent SQLite state. It limit
 - Use Render-managed HTTPS with a valid certificate on the verified hostname. Terminate TLS at the platform and forward HTTP only internally to PORT. Redirect HTTP to HTTPS at the edge. Add rate limits and request size limits, avoid logging bodies, cookies, authorization headers, retry keys, personal data or private references. Confirm limits and log retention with the host. CORS is a browser policy, not access control.
 - Public GET/HEAD routes are /api/health, /api/products, /api/products/:numericId, /api/categories and /api/checkout. The catalog includes prices and available quantities. Review that data for public release. The frontend renders trusted product fields as HTML, so keep the tracked catalog reviewed and disallow untrusted edits.
 - POST /api/serviceability and /api/delivery-slots accept PIN inquiries. Both should remain unconfigured until approved. Missing configuration returns 503 for syntactically valid PINs. Invalid input returns 400. If no PIN collection is approved, block these routes at ingress and keep the frontend disconnected. OPTIONS is available for preflight. Production CORS permits https://shopeazzy.com and https://www.shopeazzy.com without credentials.
-- Checkout, quotes, payment sessions, webhooks, accounts, history, operations, support requests and simulations cannot be used through the locked entry. No real authentication, payments, refunds, courier dispatch or ETA provider is configured.
+- With FIREBASE_PROJECT_ID unset, checkout, quotes, payment sessions, webhooks, accounts, history, operations, support requests and simulations cannot be used through the locked entry. No real authentication, payments, refunds, courier dispatch or ETA provider is configured.
 - Verify the exact release and mount in Render. Require HTTP 200 with status ok at /api/health and mode disabled at /api/checkout. Health requires a readable, nonempty inventory and returns 503 when unavailable. It does not verify future writes, disk durability, backups or business readiness. Verify approved catalog responses, CORS and rejection of private routes using no customer input. Monitor uptime, restarts, lock errors, volume capacity, backup age and failed checks.
 - Verify persistence after restart and replacement using a private rehearsal database on the mounted volume. Check the backup and perform an isolated restore before opening traffic. If checks fail, keep traffic restricted. Do not roll back to the legacy open order routes.
 - Only after approval and a successful HTTPS check should a separate frontend change set HOSTED_API_ORIGIN in Shopeazzry/index.html to the exact HTTPS origin without /api, credentials, path or query parameters. Review disabled-state messaging first. The current frontend can suggest a PIN check even with coverage unavailable. Pushing frontend main can automatically publish GitHub Pages.
@@ -77,3 +77,13 @@ Point ORDER_DB_PATH at the restored file with REQUIRE_EXISTING_DB=1. Start the m
 ## Local checks
 
 Run npm ci --omit=dev and npm test from this repository. deployment.test.js uses temporary files and checks startup rejection, CORS, disabled routes, database health, clean shutdown, a concurrent uncommitted write, native backup, corrupt backup rejection and restoration. Use the two existing browser tests in README.md for isolated sandbox regressions. These checks do not validate Render, TLS, remote backup storage or a real disk attachment.
+
+## Optional customer sign-in
+
+Leave FIREBASE_PROJECT_ID unset for the initial locked deployment. After verifying storage, HTTPS, access policy and backup recovery, enabling this setting opens the authenticated /api/account routes including saved address writes and order history. Checkout and admin remain blocked. Use the exact Firebase project ID and keep it stable. The server verifies Firebase ID tokens via Google's public JWKS using jose. Allow outbound HTTPS to www.googleapis.com. No service account key is needed. Identity is project plus UID, never email or phone. Separate sign-in methods may produce separate accounts. Guest orders stay private.
+
+After approval, enable Email/Password, Google and Phone in Firebase Authentication, authorize storefront domains and configure email templates, SMS regions, consent, quotas, abuse protection and billing. Test with fictional numbers and an isolated staging project first. In the storefront set HOSTED_API_ORIGIN in index.html to the dedicated HTTPS API origin and firebaseWebConfig in login.js to the matching Firebase public web configuration (apiKey, appId, projectId, authDomain). Never add private keys or tokens. Check SDK loading from www.gstatic.com, reCAPTCHA, popups and password reset links on both domains.
+
+Session persistence is per browser tab. Sign-out clears the current client session. Offline token verification does not check revoked sessions or disabled users before token expiry. Email ownership is not enforced by this version. Review revocation, email verification, account linking, privacy, rate limits and deletion before real customer use. Keep authorization headers out of logs.
+
+Run npm test on Node 24 and python login_browser.py with Chromium, Playwright and the sibling storefront. Browser tests intercept all traffic with simulated Firebase and API responses. They do not validate a live project or SMS delivery.

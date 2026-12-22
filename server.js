@@ -7,7 +7,9 @@ const cors = require("cors");
 const fs = require("fs");
 const path = require("path");
 
-function createServer({ upiProvider = null, identify = () => null, now = Date.now } = {}) {
+function createServer({ upiProvider = null, identify, now = Date.now } = {}) {
+  const project = process.env.FIREBASE_PROJECT_ID;
+  identify ??= require("./firebase")(project);
   const app = express();
   app.disable("x-powered-by");
   const PORT = Number(process.env.PORT ?? 4000);
@@ -24,12 +26,13 @@ function createServer({ upiProvider = null, identify = () => null, now = Date.no
   }
   const storefronts = ["https://shopeazzy.com", "https://www.shopeazzy.com"];
   if (!production) storefronts.push(/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/);
-  app.use(cors({ origin: storefronts, methods: lockedStart ? ["GET", "HEAD", "POST"] : ["GET", "POST", "PUT", "DELETE"] }));
+  app.use(cors({ origin: storefronts, methods: lockedStart && !project ? ["GET", "HEAD", "POST"] : ["GET", "POST", "PUT", "DELETE"] }));
   if (lockedStart) {
-    // Only public reads and PIN-only inquiries. Reject other requests before body parsing.
+    // Explicit Firebase opt-in adds authenticated account routes only.
     app.use((req,res,next) => {
       res.set("X-Content-Type-Options","nosniff");
       res.set("Cache-Control","no-store");
+      if (project && /^\/api\/account(?:\/|$)/.test(req.path)) return next();
       if (["GET","HEAD"].includes(req.method) &&
           /^\/api\/(health|checkout|categories|products(?:\/\d+)?)$/.test(req.path)) return next();
       if (req.method === "POST" && ["/api/serviceability","/api/delivery-slots"].includes(req.path)) return next();

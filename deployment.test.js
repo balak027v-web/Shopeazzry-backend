@@ -97,3 +97,11 @@ test("full locked service uses SQLite, confines public routes and restores a nat
   assert.equal(cli(env,"verify",file),1);
   assert.equal(cli(env,"restore",file,restored+".new.sqlite"),1);
 });
+
+test("Firebase opt-in keeps locked checkout and admin closed",async t=>{
+  const {call} = await launch(t,{...fixture(t),FIREBASE_PROJECT_ID:"store-fixture"});
+  assert.equal((await call("/api/account")).status,401);
+  assert.equal((await call("/api/account/orders",{headers:{authorization:"Bearer invalid"}})).status,401);
+  assert.equal((await call("/admin/")).status,404);
+  assert.equal((await call("/api/orders",{method:"POST"})).status,503);
+});
