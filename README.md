@@ -1,5 +1,7 @@
 # ShopEazzy test backend
 
+For **Render Free with external PostgreSQL** see [POSTGRES.md](POSTGRES.md). This deployment path is limited to checkout-disabled operation. The SQLite test and hosting instructions below remain available separately.
+
 For the proposed full backend on a persistent volume with checkout disabled, see [DEPLOYMENT.md](DEPLOYMENT.md). The sandbox commands below are for isolated testing only.
 
 This repository has no live payment or dispatch mode. Use fictional data. Even a successful sandbox transaction is a test record.

@@ -1,13 +1,14 @@
 const {accounts,validStreet} = require("./accounts");
-const lockedStart = require.main === module && process.argv.includes("--checkout-disabled");
-if (!lockedStart) require("dotenv").config();
+const cliLocked = require.main === module && process.argv.includes("--checkout-disabled");
+if (!cliLocked) require("dotenv").config();
 
 const express = require("express");
 const cors = require("cors");
 const fs = require("fs");
 const path = require("path");
 
-function createServer({ upiProvider = null, identify, now = Date.now } = {}) {
+function createServer({ upiProvider = null, identify, now = Date.now, postgres } = {}) {
+  const lockedStart = cliLocked || !!postgres;
   const project = process.env.FIREBASE_PROJECT_ID;
   identify ??= require("./firebase")(project);
   const app = express();
@@ -47,7 +48,7 @@ function createServer({ upiProvider = null, identify, now = Date.now } = {}) {
   const { randomUUID } = require("node:crypto");
   const mode = process.env.CHECKOUT_MODE || "disabled";
   const dbPath = process.env.ORDER_DB_PATH || path.join(__dirname, "data", "test.sqlite");
-  if (production && !path.isAbsolute(process.env.ORDER_DB_PATH || "")) {
+  if (!postgres && production && !path.isAbsolute(process.env.ORDER_DB_PATH || "")) {
     throw new Error("Set ORDER_DB_PATH to an absolute file on a persistent volume");
   }
   if (!["disabled", "stripe-test", "simulate", "upi-test", "cod-test"].includes(mode) ||
@@ -65,39 +66,46 @@ function createServer({ upiProvider = null, identify, now = Date.now } = {}) {
   }
   const success = lockedStart ? null : returnUrl("FRONTEND_SUCCESS_URL", "success");
   const cancel = lockedStart ? null : returnUrl("FRONTEND_CANCEL_URL", "cancelled");
-  if (lockedStart && process.env.REQUIRE_EXISTING_DB === "1") {
+  if (!postgres && lockedStart && process.env.REQUIRE_EXISTING_DB === "1") {
     // After the initial bootstrap do not silently create a new store on a missing mount.
     require("./sqlite-maintenance").verify(dbPath);
   }
-  const db = new DatabaseSync(dbPath);
-  db.exec(`PRAGMA busy_timeout=5000;
+  const db = postgres || new DatabaseSync(dbPath);
+  if (!postgres) db.exec(`PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS test_orders (
       id TEXT PRIMARY KEY, method TEXT NOT NULL, amount INTEGER NOT NULL,
       details TEXT NOT NULL, session TEXT UNIQUE, status TEXT NOT NULL
     )`);
   const lookup = db.prepare("SELECT * FROM test_orders WHERE id=?");
-  const stock = require("./inventory")(db, JSON.parse(fs.readFileSync(PRODUCTS_PATH, "utf-8")),
+  const stock = postgres?.stock || require("./inventory")(db, JSON.parse(fs.readFileSync(PRODUCTS_PATH, "utf-8")),
     now, Number(process.env.HOLD_MINUTES || 30) * 60000);
   const loadProducts = stock.products;
   const ready = db.prepare("SELECT 1 FROM inventory LIMIT 1");
-  app.get("/api/health", (req,res) => {
+  app.get("/api/health", async (req,res) => {
     res.set("Cache-Control","no-store");
     try {
-      if (ready.get()) return res.json({status:"ok",time:new Date().toISOString()});
+      if (await ready.get()) return res.json({status:"ok",time:new Date().toISOString()});
     } catch { /* Do not disclose SQLite errors or storage paths. */ }
     res.status(503).json({status:"unavailable"});
   });
   app.use((req, res, next) => {
-    stock.recover();
+    if (!postgres) stock.recover();
     next();
   });
+
+  // Express 4 needs rejected promises forwarded to the error handler.
+  const routes = {};
+  for (const method of ["get","post","put","delete","use"]) {
+    routes[method] = (url,...handlers) => app[method](url,...handlers.map(handler =>
+      (req,res,next) => Promise.resolve(handler(req,res,next)).catch(next)));
+  }
 
   // ---------- routes: products ----------
 
   // GET /api/products?category=fruits&q=milk
-  app.get("/api/products", (req, res) => {
+  routes.get("/api/products", async (req, res) => {
     const { category, q } = req.query;
-    let products = loadProducts();
+    let products = await loadProducts();
 
     if (category) {
       products = products.filter((p) => p.cat === category);
@@ -111,23 +119,23 @@ function createServer({ upiProvider = null, identify, now = Date.now } = {}) {
   });
 
   // GET /api/products/:id
-  app.get("/api/products/:id", (req, res) => {
-    const products = loadProducts();
+  routes.get("/api/products/:id", async (req, res) => {
+    const products = await loadProducts();
     const product = products.find((p) => p.id === Number(req.params.id));
     if (!product) return res.status(404).json({ error: "Product not found" });
     res.json(product);
   });
 
   // GET /api/categories
-  app.get("/api/categories", (req, res) => {
-    const products = loadProducts();
+  routes.get("/api/categories", async (req, res) => {
+    const products = await loadProducts();
     const categories = [...new Set(products.map((p) => p.cat))];
     res.json({ categories });
   });
 
   const upi = require("./upi")(app, ["upi-test", "stripe-test"].includes(mode) ? upiProvider : null, lookup, stock.settle);
   if (mode === "upi-test" && !upi) throw new Error("Missing UPI sandbox adapter");
-  db.exec(`CREATE TABLE IF NOT EXISTS requests (
+  if (!postgres) db.exec(`CREATE TABLE IF NOT EXISTS requests (
     id TEXT PRIMARY KEY, order_id TEXT, kind TEXT, message TEXT, created_at TEXT
   )`);
 
@@ -171,9 +179,9 @@ function createServer({ upiProvider = null, identify, now = Date.now } = {}) {
     return { pincode, serviceable: pins.includes(pincode) };
   }
 
-  const {resolveAddress,authenticate} = accounts(app, db, identify, coverage);
+  const {resolveAddress,authenticate} = accounts(routes, db, identify, coverage);
   if (!lockedStart && !production) require("./admin")(app,db,stock,identify,now);
-  const owned = require("./history")(app,db,authenticate);
+  const owned = require("./history")(routes,db,authenticate);
 
   function checkArea(req, res, next) {
     res.set("Cache-Control", "no-store");
@@ -190,12 +198,12 @@ function createServer({ upiProvider = null, identify, now = Date.now } = {}) {
     res.json(result);
   });
 
-  app.post("/api/delivery-slots", (req,res) => {
+  routes.post("/api/delivery-slots", async (req,res) => {
     res.set("Cache-Control","no-store");
     const result = coverage(req.body?.pincode);
     if (result.error) return res.status(result.error === "invalid_pin" ? 400 : 503).json(result);
     if (!result.serviceable) return res.status(400).json({error:"unsupported_pin"});
-    res.json({pincode:result.pincode,slots:stock.slots.available(result.pincode)});
+    res.json({pincode:result.pincode,slots:await stock.slots.available(result.pincode)});
   });
 
   function quote(body) {
@@ -321,7 +329,7 @@ function createServer({ upiProvider = null, identify, now = Date.now } = {}) {
     res.sendStatus([400,409].includes(error.status) ? error.status : 500);
   });
   if (require.main === module) {
-    const recovery = setInterval(() => {
+    const recovery = !postgres && setInterval(() => {
       try { stock.recover(); } catch { console.error("Stock recovery failed, retrying"); }
     }, 60000).unref();
     const host = production ? "0.0.0.0" : "127.0.0.1";
@@ -336,4 +344,20 @@ function createServer({ upiProvider = null, identify, now = Date.now } = {}) {
   return { app, db, stripe };
 }
 module.exports = createServer;
-if (require.main === module) createServer();
+async function start() {
+  if (process.env.DATABASE_URL === undefined) return createServer();
+  if (!cliLocked || process.env.NODE_ENV !== "production" || process.env.CHECKOUT_MODE !== "disabled" ||
+      process.env.ORDER_DB_PATH || process.env.STRIPE_SECRET_KEY || process.env.STRIPE_WEBHOOK_SECRET)
+    throw Error("PostgreSQL requires locked production and no SQLite or payment configuration");
+  const pg = require("./postgres");
+  const pool = pg.poolFor(pg.connection(process.env.DATABASE_URL));
+  try { createServer({postgres:await pg.open(pool)}); }
+  catch {
+    await pool.end();
+    throw Error("PostgreSQL startup failed. Check connection, TLS, initialized schema and service settings.");
+  }
+}
+if (require.main === module) start().catch(error=>{
+  console.error(process.env.DATABASE_URL === undefined ? error.message : "Check PostgreSQL configuration, TLS, schema and locked start settings.");
+  process.exitCode = 1;
+});

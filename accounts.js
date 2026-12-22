@@ -6,7 +6,7 @@ function validStreet(text) {
 }
 
 function accounts(app, db, identify, coverage) {
-  db.exec(`
+  if (!db.postgres) db.exec(`
     CREATE TABLE IF NOT EXISTS customers (
       id TEXT PRIMARY KEY, subject TEXT NOT NULL UNIQUE
     ) STRICT;
@@ -39,8 +39,8 @@ function accounts(app, db, identify, coverage) {
     }
     if (actor.role !== "customer") return res.status(403).json({error:"customer_required"});
     try {
-      if (!account.get(actor.id)) create.run(randomUUID(),actor.id);
-      res.locals.owner = account.get(actor.id).id;
+      if (!await account.get(actor.id)) await create.run(randomUUID(),actor.id);
+      res.locals.owner = (await account.get(actor.id)).id;
       next();
     } catch (error) { next(error); }
   }
@@ -50,16 +50,16 @@ function accounts(app, db, identify, coverage) {
   const missing = res => res.status(404).json({error:"address_unavailable"});
   app.use("/api/account",authenticate);
   app.get("/api/account",(req,res) => res.json({id:res.locals.owner}));
-  app.get(base,(req,res) => res.json({addresses:list.all(res.locals.owner)}));
-  app.get(base+"/:id",(req,res) => {
-    const row = read.get(res.locals.owner,req.params.id);
+  app.get(base,async (req,res) => res.json({addresses:await list.all(res.locals.owner)}));
+  app.get(base+"/:id",async (req,res) => {
+    const row = await read.get(res.locals.owner,req.params.id);
     return row ? res.json(row) : missing(res);
   });
 
-  function write(req,res) {
+  async function write(req,res) {
     const owner = res.locals.owner;
     const id = req.params.id;
-    if (id && !read.get(owner,id)) return missing(res);
+    if (id && !await read.get(owner,id)) return missing(res);
     const body = req.body;
     if (!body || !validStreet(body.address) ||
         Object.keys(body).some(k => !["address","pincode"].includes(k))) {
@@ -71,14 +71,14 @@ function accounts(app, db, identify, coverage) {
     const address = body.address.trim();
     const key = id || randomUUID();
     if (id) {
-      if (!edit.run(address,result.pincode,owner,key).changes) return missing(res);
-    } else insert.run(key,owner,address,result.pincode);
+      if (!(await edit.run(address,result.pincode,owner,key)).changes) return missing(res);
+    } else await insert.run(key,owner,address,result.pincode);
     res.status(id ? 200 : 201).json({id:key,address,pincode:result.pincode});
   }
   app.post(base,write);
   app.put(base+"/:id",write);
-  app.delete(base+"/:id",(req,res) => {
-    if (!remove.run(res.locals.owner,req.params.id).changes) return missing(res);
+  app.delete(base+"/:id",async (req,res) => {
+    if (!(await remove.run(res.locals.owner,req.params.id)).changes) return missing(res);
     res.sendStatus(204);
   });
 

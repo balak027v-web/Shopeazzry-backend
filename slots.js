@@ -116,4 +116,4 @@ function slots(db,now) {
   }
   return {available,select,attempt,replay,reserve,windows:()=>configured().map(describe),setLimit};
 }
-module.exports = {migrate,slots};
+module.exports = {migrate,slots,configuration};

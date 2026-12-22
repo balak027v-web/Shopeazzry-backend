@@ -1,15 +1,17 @@
 # ShopEazzy full backend with checkout disabled
 
-These instructions target the existing Shopeazzry-api Render web service in Singapore after review and approval. The storefront ships with a blank HOSTED_API_ORIGIN and Firebase disabled.
+These instructions target the existing shopeazzy-api Render web service in Singapore after review and approval. The storefront ships with a blank HOSTED_API_ORIGIN and Firebase disabled.
+
+For Render Free with external PostgreSQL follow [POSTGRES.md](POSTGRES.md). The disk and backup instructions below cover SQLite only.
 
 ## Before changing the service
 
 1. Verify the live commit, auto-deploy policy, public hostname, recent logs, runtime and plan in Render. The reported live revision 97c03bc includes unauthenticated order creation and reads and a Stripe checkout route. Do not direct shoppers to it. Restrict ingress and arrange a maintenance window with the service owner. Avoid retrieving customer records to test the issue.
 2. Before any restart, resize or redeploy, establish whether the old instance has records requiring authorized preservation. Its data/orders.json may be ephemeral. Never commit or expose that file. The new service does not import it. Resolve retention or migration separately. A platform change can replace the old instance.
-3. Control automatic deployment before a future push. Confirm the paid instance and persistent disk cost, backup destination, region, retention, access and downtime before approval. Do not fall back to an ephemeral absolute path. There is no free full-backend configuration on the reported diskless plan.
+3. Control automatic deployment before a future push. Confirm the paid instance and persistent disk cost, backup destination, region, retention, access and downtime before approval. Do not fall back to an ephemeral absolute path. These disk requirements apply to SQLite. For the checkout-disabled service on a diskless plan see POSTGRES.md.
 4. Use one instance and one Node process with a dedicated local SQLite-compatible persistent volume. No cluster, replicas, shared network filesystem or autoscaling. Account for disk-related deployment downtime. Size for the database, journals, backup staging, free space and recovery copies. Never mount over the repository or data/products.json.
 
-## Proposed Render settings
+## SQLite Render settings
 
 | Field | Value |
 | --- | --- |

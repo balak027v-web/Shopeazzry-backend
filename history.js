@@ -22,21 +22,21 @@ module.exports = function history(app, db, authenticate) {
     };
   }
 
-  function owned(req,res,next) {
-    const row = find.get(res.locals.owner,req.params.id);
+  async function owned(req,res,next) {
+    const row = await find.get(res.locals.owner,req.params.id);
     if (!row) return res.status(404).json({error:"order_unavailable"});
     res.locals.order = row;
     next();
   }
 
   // /api/account already runs the customer authentication middleware.
-  app.get(base,(req,res) => res.json({orders:list.all(res.locals.owner).map(summary)}));
-  app.get(base+"/:id",owned,(req,res) => {
+  app.get(base,async (req,res) => res.json({orders:(await list.all(res.locals.owner)).map(summary)}));
+  app.get(base+"/:id",owned,async (req,res) => {
     const row = res.locals.order;
     const {lines,itemTotal,deliveryFee} = JSON.parse(row.details);
     res.json({...summary(row),itemTotal,deliveryFee,
       items:lines.map(({name,unit,price,qty}) => ({name,unit,price,qty})),
-      decisions:decisions.all(res.locals.owner,row.id)});
+      decisions:await decisions.all(res.locals.owner,row.id)});
   });
   function status(req,res) {
     res.json(summary(res.locals.order));
