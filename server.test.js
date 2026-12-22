@@ -36,7 +36,7 @@ function setup(t, mode, provider) {
     const call = async (route, data, headers = {}, method = data ? "POST" : "GET") => {
       if (!server.listening) await require("node:events").once(server,"listening");
       return fetch(
-      "http://127.0.0.1:" + server.address().port + "/api" + route,
+      "http://127.0.0.1:" + server.address().port + (route.startsWith("/admin/") ? route : "/api" + route),
       {method,body:data ? JSON.stringify(data) : undefined,headers:{"content-type":"application/json","Idempotency-Key":randomUUID(),...headers}}
       );
     };
@@ -745,4 +745,60 @@ test("additive slot migration preserves pre-slot orders and does not invent a bo
   assert.equal(await remaining(next.call),19);
   next.close();
   assert.equal(await remaining(open(signedIn).call),19);
+});
+
+test("local dashboard denies guests, other roles, cross-origin requests and production access",async t=>{
+  let actor = null;
+  const options = {identify:()=>actor};
+  const {call} = setup(t,"simulate")(options);
+  for (const role of [null,"customer","dispatch","refund"]) {
+    actor = role ? {role,id:"fixture"} : null;
+    for (const path of ["/admin/","/admin/state","/admin/change"]) {
+      const r = await call(path,path.endsWith("change")?{}:undefined,{"x-role":"admin"});
+      assert.equal(r.status,role?403:401);
+    }
+  }
+  actor = {role:"admin",id:"fixture"};
+  assert.equal((await call("/admin/state",undefined,{origin:"https://other.invalid"})).status,403);
+  assert.equal((await call("/admin/change",{})).status,403);
+  const prod = setup(t,"disabled")(options);
+  assert.equal((await prod.call("/admin/state")).status,404);
+});
+
+test("admin edits respect holds and bookings, reject stale writes and survive restart",async t=>{
+  const open = setup(t,"simulate");
+  let actor = customer("buyer");
+  const options = {identify:()=>actor};
+  const {call,db,close} = open(options);
+  const {id} = await (await call(sessionPath,online)).json();
+  actor = {role:"admin",id:"operator"};
+  const write = body=>call("/admin/change",body,{"X-ShopEazzy-Admin":"change"});
+  const change = {kind:"stock",target:"1",previous:150,value:5,version:0,reason:"Recount"};
+  assert.equal((await write({...change,value:0})).status,409);
+  assert.equal((await write({...change,value:-1})).status,400);
+  assert.equal((await write({...change,reason:" "})).status,400);
+  assert.equal((await write({...change,kind:"price",previous:32,value:41})).status,400);
+  const capacity = {...change,kind:"capacity",target:"sample",previous:20,value:0};
+  assert.equal((await write(capacity)).status,409);
+  const results = await Promise.all([write(change),write(change)]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[204,409]);
+  assert.deepEqual(counts(db),[5,1]);
+  assert.equal((await write({...capacity,value:1,version:1})).status,204);
+  assert.equal(await remaining(call),0);
+  assert.equal((await write({...change,kind:"price",previous:32,value:30,version:2})).status,204);
+  assert.equal((await (await call("/quote",{...basket,slotId:"sample"})).json()).error,"slot_unavailable");
+  const state = await (await call("/admin/state")).json();
+  assert.equal(state.orders[0].id,id);
+  assert.equal(state.changes.length,3);
+  assert.doesNotMatch(JSON.stringify(state.orders),/customer|address|phone|session|details/);
+  assert.equal(JSON.parse(db.prepare("SELECT details FROM test_orders").get().details).grandTotal,47);
+  close();
+  const next = open(options);
+  assert.equal((await (await next.call("/products/1")).json()).price,30);
+  assert.deepEqual(counts(next.db),[5,1]);
+  assert.equal(await remaining(next.call),0);
+  actor = customer("buyer");
+  await next.call("/simulate/"+id,{status:"failed"});
+  assert.equal(await remaining(next.call),1);
+  assert.equal((await (await next.call("/quote",basket)).json()).grandTotal,45);
 });

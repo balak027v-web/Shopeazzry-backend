@@ -36,6 +36,15 @@ function inventory(db, catalog, now, ttl) {
     CREATE TABLE IF NOT EXISTS decisions (
       order_id TEXT, actor TEXT, action TEXT, time INTEGER
     ) STRICT;`);
+    db.exec(`CREATE TABLE IF NOT EXISTS admin_changes (
+      seq INTEGER PRIMARY KEY, actor TEXT NOT NULL, kind TEXT NOT NULL,
+      target TEXT NOT NULL, previous INTEGER NOT NULL, value INTEGER NOT NULL,
+      reason TEXT NOT NULL, time INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS change_lookup ON admin_changes(kind,target,seq);
+    CREATE TABLE IF NOT EXISTS product_prices (
+      sku INTEGER PRIMARY KEY REFERENCES inventory(sku), price INTEGER NOT NULL CHECK(price>0)
+    ) STRICT;`);
     require("./slots").migrate(db);
     const seed = db.prepare("INSERT INTO inventory(sku,on_hand) VALUES(?,?) ON CONFLICT(sku) DO NOTHING");
     for (const product of catalog) seed.run(product.id, product.stock);
@@ -135,10 +144,18 @@ function inventory(db, catalog, now, ttl) {
     });
   }
 
-  const stock = db.prepare("SELECT sku, on_hand-held AS available FROM inventory");
+  const levels = db.prepare(`SELECT i.sku,i.on_hand,i.held,p.price
+    FROM inventory i LEFT JOIN product_prices p ON p.sku=i.sku`);
+  function inventoryRows() {
+    const byId = new Map(levels.all().map(row => [row.sku,row]));
+    return catalog.map(p => {
+      const row = byId.get(p.id);
+      return {...p,price:row?.price ?? p.price,onHand:row?.on_hand ?? 0,
+        held:row?.held ?? 0,stock:row ? row.on_hand-row.held : 0};
+    });
+  }
   function products() {
-    const available = new Map(stock.all().map(row => [row.sku,row.available]));
-    return catalog.map(p => ({...p, stock: available.get(p.id) ?? 0}));
+    return inventoryRows().map(({onHand,held,...product})=>product);
   }
   function linkSession(id,session) {
     return transaction(db, () => {
@@ -147,6 +164,6 @@ function inventory(db, catalog, now, ttl) {
       return true;
     });
   }
-  return { slots, linkSession, create, settle, recover, products, get, decide };
+  return { inventoryRows, write:work=>transaction(db,work), slots, linkSession, create, settle, recover, products, get, decide };
 }
 module.exports = inventory;

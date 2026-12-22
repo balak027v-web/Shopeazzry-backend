@@ -40,6 +40,9 @@ function migrate(db) {
   CREATE TABLE IF NOT EXISTS window_identity (
     id TEXT PRIMARY KEY, starts TEXT NOT NULL, ends TEXT NOT NULL
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS window_limits (
+    window_id TEXT PRIMARY KEY, revision TEXT NOT NULL, capacity INTEGER NOT NULL CHECK(capacity>=0)
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS slot_config (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision TEXT NOT NULL
   ) STRICT;`);
@@ -60,9 +63,15 @@ function slots(db,now) {
     if (!rows || revisionQuery.get()?.revision !== revision) fail("slots_unconfigured",503);
     return rows;
   }
-  function remaining(row) {
+  const override = db.prepare("SELECT capacity FROM window_limits WHERE window_id=? AND revision=?");
+  function describe(row) {
     if (changed.get(row.id,row.start,row.end)) fail("slots_unconfigured",503);
-    return Math.max(0,row.capacity-usage.get(row.id).n);
+    const capacity = override.get(row.id,revision)?.capacity ?? row.capacity;
+    const booked = usage.get(row.id).n;
+    return {...row,capacity,booked,remaining:Math.max(0,capacity-booked),closed:now()>=instant(row.cutoff)};
+  }
+  function remaining(row) {
+    return describe(row).remaining;
   }
   function available(pin) {
     return configured().filter(w => w.pins.includes(pin) && now()<instant(w.cutoff))
@@ -102,6 +111,9 @@ function slots(db,now) {
       (order_id,window_id,starts,ends,attempt,fingerprint) VALUES(?,?,?,?,?,?)`)
       .run(id,window.id,window.start,window.end,token.key,token.fingerprint);
   }
-  return {available,select,attempt,replay,reserve};
+  function setLimit(id,capacity) {
+    db.prepare("INSERT OR REPLACE INTO window_limits VALUES(?,?,?)").run(id,revision,capacity);
+  }
+  return {available,select,attempt,replay,reserve,windows:()=>configured().map(describe),setLimit};
 }
 module.exports = {migrate,slots};

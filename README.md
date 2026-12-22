@@ -1,5 +1,7 @@
 # ShopEazzy test backend
 
+For the proposed full backend on a persistent volume with checkout disabled, see [DEPLOYMENT.md](DEPLOYMENT.md). The sandbox commands below are for isolated testing only.
+
 This repository has no live payment or dispatch mode. Use fictional data. Even a successful sandbox transaction is a test record.
 
 ## Run locally
@@ -126,3 +128,9 @@ Back up the SQLite database and stop writers before upgrading. Start the backend
 Checkout uses BEGIN IMMEDIATE to check the retry record, recalculate the basket, count active bookings, reserve stock, store the booking and bind the owner together. Counts derive from fulfillment states. Held and deducted count once each. Failed, expired and restored orders do not count. Test COD is confirmed immediately. Operator cancellation before dispatch restores its space and stock once. An online hold expires at the earlier of HOLD_MINUTES or the cutoff in force at creation. Failed session creation or a verified terminal failure releases the hold. Browser cancellation alone does not prove payment failure. Payment confirmation converts the hold without taking another space. Refund approval does not release delivery capacity. History shows the selected test window without implying courier dispatch.
 
 Before production decide area boundaries, holidays, booking cutoffs, capacity units, staffing across overlapping routes, cancellation and paid rescheduling rules, and how to reconcile late provider events. Review retention of test session URLs and order fingerprints. Multiple hosts need shared transactional storage and a centrally managed schedule. Test with npm test and both delivery_browser.py modes described above.
+
+## Local store operations
+
+Run `npm test` and, with Python Playwright and Chromium installed, `python admin_browser.py`. The browser test starts a temporary loopback server with a fictional operator and disposable SQLite file. Never expose the fixture. The normal development server denies access to `/admin/` without a verified server-side identity with role `admin`. Production and the locked checkout-disabled start omit the dashboard routes. There is no administrator login. Before any release, review identity, privileged roles, session and CSRF controls, audit retention and backup access.
+
+Search existing products, adjust on-hand quantities or whole-rupee prices up to MRP, and limit configured open windows. Limits apply to the matching schedule and PIN configuration revision. Review overrides when restoring an older configuration. Stock cannot drop below holds and capacity cannot drop below bookings. Refresh after conflicting changes. Prices apply to new quotes and preserve stored order totals. Every edit requires a short reason recorded in SQLite alongside operator ID, timestamp and old/new values. Keep private information out of reasons. Orders are read-only. The dashboard shows the latest 50 test orders and 50 changes.

@@ -1,5 +1,6 @@
 const {accounts,validStreet} = require("./accounts");
-require("dotenv").config();
+const lockedStart = require.main === module && process.argv.includes("--checkout-disabled");
+if (!lockedStart) require("dotenv").config();
 
 const express = require("express");
 const cors = require("cors");
@@ -8,16 +9,35 @@ const path = require("path");
 
 function createServer({ upiProvider = null, identify = () => null, now = Date.now } = {}) {
   const app = express();
-  const PORT = process.env.PORT || 4000;
+  app.disable("x-powered-by");
+  const PORT = Number(process.env.PORT ?? 4000);
+  if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error("Invalid PORT");
 
   const PRODUCTS_PATH = path.join(__dirname, "data", "products.json");
   const DELIVERY_FEE = 15;
   const FREE_DELIVERY_ABOVE = 199;
 
   const production = process.env.NODE_ENV === "production";
+  if (lockedStart && (!production || process.env.CHECKOUT_MODE !== "disabled" ||
+      process.env.STRIPE_SECRET_KEY || process.env.STRIPE_WEBHOOK_SECRET)) {
+    throw new Error("Require production, disabled checkout and no payment secrets");
+  }
   const storefronts = ["https://shopeazzy.com", "https://www.shopeazzy.com"];
   if (!production) storefronts.push(/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/);
-  app.use(cors({ origin: storefronts, methods: ["GET", "POST", "PUT", "DELETE"] }));
+  app.use(cors({ origin: storefronts, methods: lockedStart ? ["GET", "HEAD", "POST"] : ["GET", "POST", "PUT", "DELETE"] }));
+  if (lockedStart) {
+    // Only public reads and PIN-only inquiries. Reject other requests before body parsing.
+    app.use((req,res,next) => {
+      res.set("X-Content-Type-Options","nosniff");
+      res.set("Cache-Control","no-store");
+      if (["GET","HEAD"].includes(req.method) &&
+          /^\/api\/(health|checkout|categories|products(?:\/\d+)?)$/.test(req.path)) return next();
+      if (req.method === "POST" && ["/api/serviceability","/api/delivery-slots"].includes(req.path)) return next();
+      if (["/api/orders","/api/create-checkout-session","/api/quote"].includes(req.path))
+        return res.status(503).json({error:"checkout_disabled"});
+      return res.sendStatus(404);
+    });
+  }
   const frontend = production ? storefronts[0] : "http://localhost:5500";
 
   const { DatabaseSync } = require("node:sqlite");
@@ -40,8 +60,12 @@ function createServer({ upiProvider = null, identify = () => null, now = Date.no
     url.searchParams.set("payment", result);
     return url.href;
   }
-  const success = returnUrl("FRONTEND_SUCCESS_URL", "success");
-  const cancel = returnUrl("FRONTEND_CANCEL_URL", "cancelled");
+  const success = lockedStart ? null : returnUrl("FRONTEND_SUCCESS_URL", "success");
+  const cancel = lockedStart ? null : returnUrl("FRONTEND_CANCEL_URL", "cancelled");
+  if (lockedStart && process.env.REQUIRE_EXISTING_DB === "1") {
+    // After the initial bootstrap do not silently create a new store on a missing mount.
+    require("./sqlite-maintenance").verify(dbPath);
+  }
   const db = new DatabaseSync(dbPath);
   db.exec(`PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS test_orders (
@@ -52,13 +76,17 @@ function createServer({ upiProvider = null, identify = () => null, now = Date.no
   const stock = require("./inventory")(db, JSON.parse(fs.readFileSync(PRODUCTS_PATH, "utf-8")),
     now, Number(process.env.HOLD_MINUTES || 30) * 60000);
   const loadProducts = stock.products;
+  const ready = db.prepare("SELECT 1 FROM inventory LIMIT 1");
+  app.get("/api/health", (req,res) => {
+    res.set("Cache-Control","no-store");
+    try {
+      if (ready.get()) return res.json({status:"ok",time:new Date().toISOString()});
+    } catch { /* Do not disclose SQLite errors or storage paths. */ }
+    res.status(503).json({status:"unavailable"});
+  });
   app.use((req, res, next) => {
     stock.recover();
     next();
-  });
-
-  app.get("/api/health", (req, res) => {
-    res.json({ status: "ok", time: new Date().toISOString() });
   });
 
   // ---------- routes: products ----------
@@ -141,6 +169,7 @@ function createServer({ upiProvider = null, identify = () => null, now = Date.no
   }
 
   const {resolveAddress,authenticate} = accounts(app, db, identify, coverage);
+  if (!lockedStart && !production) require("./admin")(app,db,stock,identify,now);
   const owned = require("./history")(app,db,authenticate);
 
   function checkArea(req, res, next) {
@@ -289,11 +318,17 @@ function createServer({ upiProvider = null, identify = () => null, now = Date.no
     res.sendStatus([400,409].includes(error.status) ? error.status : 500);
   });
   if (require.main === module) {
-    setInterval(() => {
+    const recovery = setInterval(() => {
       try { stock.recover(); } catch { console.error("Stock recovery failed, retrying"); }
     }, 60000).unref();
     const host = production ? "0.0.0.0" : "127.0.0.1";
-    app.listen(PORT, host, () => console.log(`ShopEazzy ${mode} on ${host}:${PORT}`));
+    const listener = app.listen(PORT, host, () => console.log(`ShopEazzy ${mode} on ${host}:${PORT}`));
+    function shutdown() {
+      clearInterval(recovery);
+      listener.close(() => db.close());
+    }
+    process.once("SIGTERM",shutdown);
+    process.once("SIGINT",shutdown);
   }
   return { app, db, stripe };
 }

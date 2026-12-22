@@ -1,0 +1,42 @@
+*{box-sizing:border-box}
+:root{font:16px/1.5 system-ui,sans-serif;color:#16382d;background:#f5f6ef}
+body,h1,h2,h3,p{margin:0}
+header{background:#133f31;color:white;padding:16px 0}
+header strong{font-size:1.55rem;letter-spacing:-1px}
+header strong span{color:#ffc353}
+header .bar,main{width:min(1100px,92%);margin:auto}
+main{padding:32px 0 64px}
+.bar,nav,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.tag{color:#ffe2a7;border:1px solid #68897f;border-radius:100px;padding:4px 12px;font-size:.85rem}
+h1{letter-spacing:-.04em;font-size:clamp(1.55rem,4vw,2.35rem)}
+h2{font-size:1.35rem}
+p{color:#486155;overflow-wrap:anywhere}
+#status{margin:8px 0 20px}
+#metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+#metrics div,article,dialog{background:white;border:1px solid #d6dfd6;border-radius:16px;padding:18px}
+#metrics strong{display:block;font-size:1.75rem}
+#metrics div:first-child{background:#215b45;color:white}
+nav{justify-content:flex-start;margin:24px 0;border-bottom:1px solid #c7d3ca;padding-bottom:12px}
+button,input{font:inherit;color:inherit;border:1px solid #b4c7ba;background:white;border-radius:10px;padding:9px 14px;max-width:100%;min-height:44px}
+button{cursor:pointer;font-weight:600}
+button:hover{border-color:#166744;background:#edf6ed}
+button[aria-pressed=true],#save{background:#175b40;color:white}
+button:disabled{opacity:.6;cursor:wait}
+:focus-visible{outline:3px solid #ad5600;outline-offset:3px}
+#rows{display:grid;gap:10px;margin-top:16px}
+article{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:center;gap:14px}
+h3{font-size:1rem;overflow-wrap:anywhere}
+.actions{justify-content:flex-start}
+.actions button{font-size:.9rem}
+dialog{width:min(420px,94%);color:inherit;padding:24px}
+dialog::backdrop{background:#052d25a6}
+dialog input{width:100%}
+label{display:block;font-weight:600;margin:18px 0 4px}
+#error{color:#9b260a;margin:12px 0}
+@media(max-width:740px){
+article{grid-template-columns:1fr;gap:8px}
+#metrics,nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+#metrics div{padding:12px}
+#search{width:100%}
+main{padding-top:20px}
+}

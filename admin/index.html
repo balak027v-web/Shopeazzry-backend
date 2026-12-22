@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Store operations · ShopEazzy</title>
+<link rel="stylesheet" href="/admin/dashboard.css">
+<script defer src="/admin/dashboard.js"></script>
+</head>
+<body>
+<header><div class="bar"><strong>Shop<span>Eazzy</span></strong><span class="tag">Local test store</span></div></header>
+<main>
+<div class="bar"><h1>Store operations</h1><button id="refresh">Refresh</button></div>
+<p id="status" role="status">Loading…</p>
+<section id="metrics" aria-label="Inventory summary"></section>
+<nav aria-label="Dashboard views">
+<button data-view="Inventory">Inventory</button><button data-view="Orders">Orders</button>
+<button data-view="Windows">Windows</button><button data-view="Activity">Activity</button>
+</nav>
+<div class="bar"><h2 id="heading">Inventory</h2><input type="search" id="search" aria-label="Find product" placeholder="Find product or SKU"></div>
+<div id="rows"></div>
+</main>
+<dialog aria-labelledby="editTitle">
+<form id="editForm">
+<h2 id="editTitle">Edit</h2>
+<p id="context"></p>
+<label for="amount" id="field"></label>
+<input id="amount" type="number" step="1" required>
+<label for="reason">Reason for change</label>
+<input id="reason" required maxlength="120" autocomplete="off" placeholder="No personal details">
+<p id="error" role="alert"></p>
+<div class="bar"><button type="button" id="cancel">Cancel</button><button id="save">Save change</button></div>
+</form>
+</dialog>
+</body>
+</html>
