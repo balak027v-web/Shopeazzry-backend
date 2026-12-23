@@ -39,6 +39,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         (public/"index.html").write_text(html.replace("localhost:4000",f"127.0.0.1:{port}"),encoding="utf8")
         shutil.copy(web/"styles.css",public)
         shutil.copy(web/"login.js",public)
+        for folder in ("images", "fonts"):
+            shutil.copytree(web/folder, public/folder)
         with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=public)) as site:
             threading.Thread(target=site.serve_forever,daemon=True).start()
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
