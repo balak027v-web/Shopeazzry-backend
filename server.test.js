@@ -502,6 +502,7 @@ test("history preserves payment and fulfillment separately, exact timestamps and
   assert.equal(detail.delivery,"test_delivered");
   assert.equal(detail.grandTotal,47);
   assert.equal(detail.items[0].qty,1);
+  assert.equal(detail.items[0].id,1);
   assert.doesNotMatch(JSON.stringify(detail),/private-operator|9000000000|Fixture Lane|560034|customer|session|owner|"eta"/);
   const failed = (await (await after.call(sessionPath,online)).json()).id;
   await after.call("/simulate/"+failed,{status:"failed"});

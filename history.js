@@ -35,7 +35,7 @@ module.exports = function history(app, db, authenticate) {
     const row = res.locals.order;
     const {lines,itemTotal,deliveryFee} = JSON.parse(row.details);
     res.json({...summary(row),itemTotal,deliveryFee,
-      items:lines.map(({name,unit,price,qty}) => ({name,unit,price,qty})),
+      items:lines.map(({id,name,unit,price,qty}) => ({id,name,unit,price,qty})),
       decisions:await decisions.all(res.locals.owner,row.id)});
   });
   function status(req,res) {
