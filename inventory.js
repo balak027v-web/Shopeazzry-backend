@@ -42,6 +42,10 @@ function inventory(db, catalog, now, ttl) {
       reason TEXT NOT NULL, time INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS change_lookup ON admin_changes(kind,target,seq);
+    CREATE TABLE IF NOT EXISTS local_products (
+      id INTEGER PRIMARY KEY REFERENCES inventory(sku), name TEXT NOT NULL, unit TEXT NOT NULL,
+      cat TEXT NOT NULL, price INTEGER NOT NULL, mrp INTEGER NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS product_prices (
       sku INTEGER PRIMARY KEY REFERENCES inventory(sku), price INTEGER NOT NULL CHECK(price>0)
     ) STRICT;`);
@@ -148,7 +152,8 @@ function inventory(db, catalog, now, ttl) {
     FROM inventory i LEFT JOIN product_prices p ON p.sku=i.sku`);
   function inventoryRows() {
     const byId = new Map(levels.all().map(row => [row.sku,row]));
-    return catalog.map(p => {
+    const local = db.prepare("SELECT *, '📦' AS emoji FROM local_products ORDER BY id DESC").all();
+    return [...catalog,...local].map(p => {
       const row = byId.get(p.id);
       return {...p,price:row?.price ?? p.price,onHand:row?.on_hand ?? 0,
         held:row?.held ?? 0,stock:row ? row.on_hand-row.held : 0};

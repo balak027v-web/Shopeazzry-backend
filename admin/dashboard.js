@@ -40,15 +40,20 @@ function draw() {
   const rows = byId("rows");
   rows.replaceChildren();
   byId("heading").textContent = view;
-  byId("search").hidden = view !== "Inventory";
+  byId("filters").hidden = view !== "Inventory";
   for (const button of buttons) button.setAttribute("aria-pressed",String(button.dataset.view===view));
+  byId("create").disabled = !data;
   if (!data) return;
   if (view==="Inventory") {
     const term = byId("search").value.trim().toLowerCase();
-    for (const p of data.products) {
+    for (const p of [...data.products].sort((a,b)=>Number(b.id>=10000)-Number(a.id>=10000))) {
       if (!(p.name+" "+p.id).toLowerCase().includes(term)) continue;
+      const level = !p.stock ? "out" : p.stock<=5 ? "low" : "ok";
+      if (byId("availability").value && byId("availability").value!==level) continue;
       const actions = row(p.emoji+" "+p.name,"SKU "+p.id+" · "+p.unit+" · ₹"+p.price,
         p.onHand+" on hand · "+p.held+" held · "+p.stock+" available");
+      const badge = add(actions.previousElementSibling,"span",{low:"Low stock",out:"Sold out",ok:"In stock"}[level]);
+      badge.className = "badge "+level;
       edit(actions,p.name,"stock",p.id,p.onHand,p.held);
       edit(actions,p.name,"price",p.id,p.price,1,p.mrp);
     }
@@ -77,13 +82,14 @@ async function load(message="") {
   byId("status").textContent = "Refreshing…";
   try {
     const res = await fetch("/admin/state",{cache:"no-store",signal:AbortSignal.timeout(8000)});
+    if (res.status===401) return location.replace("/admin/login");
     if (!res.ok) throw new Error();
     const next = await res.json();
     if (current!==revision) return;
     data = next;
     const sum = key => data.products.reduce((n,p)=>n+p[key],0);
     for (const [text,n] of [["Products",data.products.length],["Available",sum("stock")],["Held",sum("held")],
-        ["Sold out",data.products.filter(p=>!p.stock).length]]) add(add(metrics,"div",text),"strong",n);
+        ["Low stock",data.products.filter(p=>p.stock>0 && p.stock<=5).length],["Sold out",data.products.filter(p=>!p.stock).length]]) add(add(metrics,"div",text),"strong",n);
     byId("status").textContent = message || "Test data only. Orders and activity show the latest 50 records.";
     draw();
   } catch {
@@ -117,3 +123,53 @@ byId("editForm").onsubmit = async e => {
   await load(message);
 };
 load();
+
+byId("availability").onchange = draw;
+const createDialog = byId("newProduct");
+let openingVersion;
+byId("create").onclick = ()=>{
+  openingVersion=data.version;
+  byId("newForm").reset();
+  byId("newError").textContent="";
+  createDialog.showModal();
+};
+byId("dismiss").onclick=()=>createDialog.close();
+createDialog.oncancel=e=>{if(byId("publish").disabled)e.preventDefault()};
+byId("newForm").onsubmit=async event=>{
+  event.preventDefault();
+  const fields=Object.fromEntries(new FormData(event.target));
+  fields.name=fields.name.trim();
+  fields.unit=fields.unit.trim();
+  for (const key of ["mrp","onHand","price"]) fields[key]=Number(fields[key]);
+  const error=byId("newError");
+  if(fields.price>fields.mrp) {
+    error.textContent="Selling price cannot exceed MRP.";
+    return;
+  }
+  byId("publish").disabled=byId("dismiss").disabled=true;
+  try {
+    const response=await fetch("/admin/products",{method:"POST",signal:AbortSignal.timeout(8000),
+      headers:{"Content-Type":"application/json","X-ShopEazzy-Admin":"change"},
+      body:JSON.stringify({...fields,version:openingVersion})});
+    if(response.status===401) return location.replace("/admin/login");
+    if(response.status===400) return void(error.textContent="Check the fields. Use plain product names and pack sizes without special symbols.");
+    if(response.status===409) return void(error.textContent="Duplicate product or stale inventory. Check the name and size, or cancel and refresh.");
+    if(!response.ok) throw Error();
+    const {id}=await response.json();
+    createDialog.close();
+    view="Inventory";
+    byId("availability").value="";
+    byId("search").value="";
+    await load("Product saved · SKU "+id);
+  } catch {
+    error.textContent="Save unconfirmed. Check activity before retrying.";
+  } finally { byId("publish").disabled=byId("dismiss").disabled=false; }
+};
+byId("logout").onclick=async ()=>{
+  try {
+    const res=await fetch("/admin/logout",{method:"POST"});
+    if(!res.ok) throw Error();
+    location.replace("/admin/login");
+  }catch {byId("status").textContent="Sign-out failed. Close this local server to end the session."}
+};
+window.addEventListener("pageshow",event=>{if(event.persisted) location.reload()});

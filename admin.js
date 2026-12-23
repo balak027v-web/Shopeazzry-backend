@@ -34,6 +34,29 @@ module.exports = function admin(app, db, stock, identify, now) {
       orders:orders.all(),changes:log.all(),windows:windows()})));
   });
 
+  app.post("/admin/products",(req,res)=>{
+    if (!req.is("application/json") || req.get("X-ShopEazzy-Admin")!=="change") return res.sendStatus(403);
+    const {name,unit,cat,price,mrp,onHand,version}=req.body||{};
+    const valid=(s,max)=>typeof s==="string" && s===s.trim() && s.length<=max &&
+      /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .%()+,/-]*$/u.test(s);
+    if (!valid(name,80) || !valid(unit,24) ||
+        !["fruits","dairy","snacks","beverages","household","personal"].includes(cat) ||
+        ![price,mrp,onHand].every(x=>Number.isSafeInteger(x)&&x>=0&&x<=1000000) ||
+        !price || price>mrp || !Number.isSafeInteger(version)) return res.sendStatus(400);
+    const id=stock.write(()=>{
+      if (latest.get().version!==version || stock.inventoryRows().some(p=>
+        p.name.toLowerCase()===name.toLowerCase() && p.unit.toLowerCase()===unit.toLowerCase())) return null;
+      const sku=db.prepare("SELECT max(9999,coalesce(max(sku),0))+1 id FROM inventory").get().id;
+      db.prepare("INSERT INTO inventory(sku,on_hand) VALUES(?,?)").run(sku,onHand);
+      db.prepare("INSERT INTO local_products VALUES(?,?,?,?,?,?)").run(sku,name,unit,cat,price,mrp);
+      db.prepare("INSERT INTO admin_changes(actor,kind,target,previous,value,reason,time) VALUES(?,?,?,?,?,?,?)")
+        .run(res.locals.actor,"product",String(sku),0,onHand,"Opening stock",now());
+      return sku;
+    });
+    if (!id) return res.sendStatus(409);
+    res.status(201).json({id});
+  });
+
   app.post("/admin/change",(req,res)=>{
     if (!req.is("application/json") || req.get("X-ShopEazzy-Admin") !== "change") return res.sendStatus(403);
     const {kind,target,value,previous,reason,version} = req.body || {};

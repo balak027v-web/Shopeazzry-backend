@@ -803,3 +803,28 @@ test("admin edits respect holds and bookings, reject stale writes and survive re
   assert.equal(await remaining(next.call),1);
   assert.equal((await (await next.call("/quote",basket)).json()).grandTotal,45);
 });
+
+test("local catalogue creation is protected, atomic and persistent",async t=>{
+  const open=setup(t,"simulate");
+  let actor=null;
+  const opts={identify:()=>actor};
+  const {call,close}=open(opts);
+  const product={name:"Test Rice",unit:"500 g",price:20,mrp:25,onHand:3,cat:"snacks",version:0};
+  const create=patch=>call("/admin/products",{...product,...patch},{"X-ShopEazzy-Admin":"change"});
+  assert.equal((await create({})).status,401);
+  actor={role:"customer",id:"test"};
+  assert.equal((await create({})).status,403);
+  actor={role:"admin",id:"test"};
+  for (const patch of [{price:26},{name:"<img>"},{onHand:-1},{unit:" "},{cat:"unknown"}])
+    assert.equal((await create(patch)).status,400);
+  const results=await Promise.all([create({}),create({})]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[201,409]);
+  const {id}=await results.find(r=>r.ok).json();
+  assert.equal((await create({version:1})).status,409);
+  close();
+  const again=open(opts);
+  const saved=await (await again.call("/products/"+id)).json();
+  assert.equal(saved.stock,3);
+  assert.equal(saved.name,product.name);
+  assert.equal((await (await again.call("/admin/state")).json()).changes.length,1);
+});

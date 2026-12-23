@@ -133,6 +133,8 @@ Before production decide area boundaries, holidays, booking cutoffs, capacity un
 
 ## Local store operations
 
+See [ShopEazzy Admin](ADMIN.md) for the separate loopback launcher, sign-in and product creation.
+
 Run `npm test` and, with Python Playwright and Chromium installed, `python admin_browser.py`. The browser test starts a temporary loopback server with a fictional operator and disposable SQLite file. Never expose the fixture. The normal development server denies access to `/admin/` without a verified server-side identity with role `admin`. Production and the locked checkout-disabled start omit the dashboard routes. There is no administrator login. Before any release, review identity, privileged roles, session and CSRF controls, audit retention and backup access.
 
 Search existing products, adjust on-hand quantities or whole-rupee prices up to MRP, and limit configured open windows. Limits apply to the matching schedule and PIN configuration revision. Review overrides when restoring an older configuration. Stock cannot drop below holds and capacity cannot drop below bookings. Refresh after conflicting changes. Prices apply to new quotes and preserve stored order totals. Every edit requires a short reason recorded in SQLite alongside operator ID, timestamp and old/new values. Keep private information out of reasons. Orders are read-only. The dashboard shows the latest 50 test orders and 50 changes.

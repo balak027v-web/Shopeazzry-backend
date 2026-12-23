@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Store operations · ShopEazzy</title>
+<title>ShopEazzy Admin</title>
 <link rel="stylesheet" href="/admin/dashboard.css">
 <script defer src="/admin/dashboard.js"></script>
 </head>
 <body>
-<header><div class="bar"><strong>Shop<span>Eazzy</span></strong><span class="tag">Local test store</span></div></header>
+<header><div class="bar"><strong>Shop<span>Eazzy</span> Admin</strong><div class="bar"><a class="tag" href="/" target="_blank" rel="noopener">Local storefront ↗</a><button id="logout">Sign out</button></div></div></header>
 <main>
-<div class="bar"><h1>Store operations</h1><button id="refresh">Refresh</button></div>
+<div class="bar"><h1>Store overview</h1><div class="bar"><button id="refresh">Refresh</button><button class="primary" id="create" disabled>＋ Add product</button></div></div>
 <p id="status" role="status">Loading…</p>
 <section id="metrics" aria-label="Inventory summary"></section>
 <nav aria-label="Dashboard views">
 <button data-view="Inventory">Inventory</button><button data-view="Orders">Orders</button>
 <button data-view="Windows">Windows</button><button data-view="Activity">Activity</button>
 </nav>
-<div class="bar"><h2 id="heading">Inventory</h2><input type="search" id="search" aria-label="Find product" placeholder="Find product or SKU"></div>
+<div class="bar"><h2 id="heading">Inventory</h2><div class="bar" id="filters"><select id="availability" aria-label="Stock status"><option value="">All stock</option><option value="low">Low stock · 1–5</option><option value="out">Sold out</option><option value="ok">In stock · 6+</option></select><input type="search" id="search" aria-label="Find product" placeholder="Find product or SKU"></div></div>
 <div id="rows"></div>
 </main>
 <dialog aria-labelledby="editTitle">
@@ -32,5 +32,20 @@
 <div class="bar"><button type="button" id="cancel">Cancel</button><button id="save">Save change</button></div>
 </form>
 </dialog>
+<dialog id="newProduct" aria-labelledby="newTitle">
+<form id="newForm">
+<h2 id="newTitle">Add product</h2>
+<p>Local catalogue · SKU assigned on save</p>
+<label>Product name<input name="name" required maxlength="80" placeholder="e.g. Brown rice"></label>
+<div class="pair">
+<label>Category<select name="cat"><option value="fruits">Fruits &amp; Veg</option><option value="dairy">Dairy &amp; Bakery</option><option value="snacks">Snacks</option><option value="beverages">Beverages</option><option value="household">Household</option><option value="personal">Personal Care</option></select></label>
+<label>Pack size<input required name="unit" maxlength="24" placeholder="500 g"></label>
+<label>MRP (₹)<input required name="mrp" type="number" min="1" max="1000000"></label>
+<label>Selling price (₹)<input required name="price" type="number" min="1" max="1000000"></label>
+</div>
+<label>Opening stock<input name="onHand" required type="number" min="0" max="1000000" value="0"></label>
+<p id="newError" role="alert"></p>
+<div class="bar"><button type="button" id="dismiss">Cancel</button><button class="primary" id="publish">Save product</button></div>
+</form></dialog>
 </body>
 </html>

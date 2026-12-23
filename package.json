@@ -8,7 +8,8 @@
     "start": "node server.js",
     "start:disabled": "node server.js --checkout-disabled",
     "dev": "node --watch server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "admin": "node local-admin.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
