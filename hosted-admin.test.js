@@ -1,0 +1,50 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const create=require("./hosted-admin");
+const fs=require("node:fs");
+const store=require("./admin-store");
+test("staff-only host, origin, identity and logout",async t=>{
+  const host="admin.shopeazzy.com";
+  const options={project:"fixture",uid:"staff",key:"example",verify:async req=>({id:"firebase:fixture:"+req.get("Authorization")})};
+  assert.throws(()=>create({...options,uid:""}));
+  const server=create(options).listen(0,"127.0.0.1");
+  t.after(()=>server.close());
+  const call=(path,headers={},method="GET")=>new Promise((resolve,reject)=>{
+    const req=require("node:http").request({host:"127.0.0.1",port:server.address().port,path:"/admin/"+path,method,
+      headers:{Host:host,Origin:"https://"+host,"X-Forwarded-Proto":"https",...headers}},res=>{res.resume();resolve(res)});
+    req.on("error",reject);req.end();
+  });
+  await require("node:events").once(server,"listening");
+  assert.equal((await call("state")).statusCode,401);
+  assert.equal((await call("session",{Authorization:"buyer"},"POST")).statusCode,403);
+  assert.equal((await call("session",{Authorization:"staff",Origin:"https://other.invalid"},"POST")).statusCode,403);
+  const res=await call("session",{Authorization:"staff"},"POST");
+  const cookie=res.headers["set-cookie"][0];
+  assert.match(cookie,/HttpOnly; Secure; SameSite=Strict/);
+  const headers={Cookie:cookie.split(";")[0]};
+  assert.equal((await call("",headers)).statusCode,200);
+  assert.equal((await call("logout",headers,"POST")).statusCode,204);
+  assert.equal((await call("state",headers)).statusCode,401);
+});
+test("embedded PostgreSQL catalogue, duplicate, stale edits and holds",{skip:!process.env.TEST_EMBEDDED_PG},async t=>{
+  const db=new (require("@electric-sql/pglite").PGlite)();
+  t.after(()=>db.close());
+  await db.exec("BEGIN;"+fs.readFileSync("postgres.sql","utf8")+"COMMIT;"+fs.readFileSync("admin-migration.sql","utf8")+"SET search_path TO shopeazzy;");
+  for(const p of require("./data/products.json")) await db.query("INSERT INTO inventory(sku,on_hand) VALUES($1,$2)",[p.id,p.stock]);
+  const item={name:"Test oats",unit:"500 g",cat:"snacks",price:25,mrp:30,onHand:8,version:0};
+  const write=(body,add=false)=>db.transaction(c=>store.write(c,"fixture",body,add));
+  const {id}=await write(item,true);
+  await assert.rejects(write({...item,version:1},true),{status:409});
+  const edit={version:1,kind:"price",target:String(id),previous:25,value:24,reason:"Test"};
+  await write(edit);
+  await assert.rejects(write(edit),{status:409});
+  await db.query("UPDATE inventory SET held=2 WHERE sku=$1",[id]);
+  const adjust={...edit,version:2,kind:"stock",previous:8,value:1};
+  await assert.rejects(write(adjust),{status:409});
+  await write({...adjust,value:4});
+  const state=await store.state(db);
+  const row=state.products.find(p=>p.id===id);
+  assert.equal(row.price,24);
+  assert.equal(row.stock,2);
+  assert.equal(state.changes.length,3);
+});

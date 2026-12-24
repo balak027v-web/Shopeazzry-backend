@@ -9,7 +9,8 @@
     "start:disabled": "node server.js --checkout-disabled",
     "dev": "node --watch server.js",
     "test": "node --test",
-    "admin": "node local-admin.js"
+    "admin": "node local-admin.js",
+    "start:admin": "node hosted-admin.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

@@ -107,6 +107,7 @@ async function open(pool) {
     };
   }
   async function products() {
+    if(process.env.ADMIN_CATALOG==="enabled") return (await require("./admin-store").products(pool)).map(({onHand,held,...p})=>p);
     const {rows} = await pool.query("SELECT sku,on_hand-held AS stock,price FROM inventory LEFT JOIN product_prices USING(sku)");
     const levels = new Map(rows.map(r=>[r.sku,r]));
     return catalog.map(p=>({...p,stock:levels.get(p.id)?.stock??0,price:levels.get(p.id)?.price??p.price}));
@@ -129,7 +130,7 @@ async function open(pool) {
   return {postgres:true,prepare,close:()=>pool.end(),stock:{products,slots:{available}}};
 }
 
-module.exports = {connection,poolFor,initialize,open};
+module.exports = {connection,poolFor,initialize,open,transaction};
 if (require.main===module) {
   (async()=>{
     const [, ,action,file] = process.argv;

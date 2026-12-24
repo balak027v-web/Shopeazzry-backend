@@ -90,7 +90,7 @@ async function load(message="") {
     const sum = key => data.products.reduce((n,p)=>n+p[key],0);
     for (const [text,n] of [["Products",data.products.length],["Available",sum("stock")],["Held",sum("held")],
         ["Low stock",data.products.filter(p=>p.stock>0 && p.stock<=5).length],["Sold out",data.products.filter(p=>!p.stock).length]]) add(add(metrics,"div",text),"strong",n);
-    byId("status").textContent = message || "Test data only. Orders and activity show the latest 50 records.";
+    byId("status").textContent = message || (data.hosted ? "Shared inventory · Checkout disabled" : "Test data only. Orders and activity show the latest 50 records.");
     draw();
   } catch {
     if (current===revision) byId("status").textContent = "Unable to load dashboard. Check access and refresh.";
@@ -170,6 +170,6 @@ byId("logout").onclick=async ()=>{
     const res=await fetch("/admin/logout",{method:"POST"});
     if(!res.ok) throw Error();
     location.replace("/admin/login");
-  }catch {byId("status").textContent="Sign-out failed. Close this local server to end the session."}
+  }catch {byId("status").textContent="Sign-out failed. Retry sign-out or close this browser."}
 };
 window.addEventListener("pageshow",event=>{if(event.persisted) location.reload()});
